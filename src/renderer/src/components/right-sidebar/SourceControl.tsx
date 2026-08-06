@@ -4841,6 +4841,7 @@ function SourceControlInner(): React.JSX.Element {
   const refreshBranchCompareRef = useRef<() => Promise<void>>(async () => {})
   const branchCompareStatusHeadRef = useRef<BranchCompareStatusHeadSnapshot | null>(null)
   const branchCompareRemoteStatusRef = useRef<BranchCompareRemoteStatusSnapshot | null>(null)
+  const gitHistoryStatusHeadRef = useRef<BranchCompareStatusHeadSnapshot | null>(null)
 
   const runBranchCompare = useCallback(async () => {
     if (!activeWorktreeId || !worktreePath || !compareBaseRef || isFolder) {
@@ -5025,6 +5026,50 @@ function SourceControlInner(): React.JSX.Element {
     compareBaseRef,
     isBranchVisible,
     isFolder,
+    worktreePath
+  ])
+
+  useEffect(() => {
+    // Why: history is only refreshed after a commit made in-app or when this
+    // panel's own deps change, so a HEAD move performed outside Orca (a commit,
+    // reset, rebase or checkout run in the terminal) leaves the Commits list
+    // stale until the panel is collapsed and reopened. `.git` is excluded from
+    // the worktree file watcher on purpose, so the watcher can't signal this;
+    // status polling already reports HEAD, so a HEAD change on the same
+    // worktree and base ref is the signal to use.
+    if (
+      !activeWorktreeId ||
+      !worktreePath ||
+      isFolder ||
+      !isBranchVisible ||
+      !isGitHistoryExpanded ||
+      !isGitHistoryVisible ||
+      !compareBaseRef
+    ) {
+      // Why: clearing while hidden means reopening the panel refetches once via
+      // the effect above instead of twice.
+      gitHistoryStatusHeadRef.current = null
+      return
+    }
+
+    const current = {
+      baseRef: compareBaseRef,
+      statusHead: activeGitStatusHead,
+      worktreeId: activeWorktreeId
+    }
+    const previous = gitHistoryStatusHeadRef.current
+    gitHistoryStatusHeadRef.current = current
+    if (shouldRefreshGitHistoryForStatusHead(previous, current)) {
+      void refreshGitHistoryRef.current()
+    }
+  }, [
+    activeGitStatusHead,
+    activeWorktreeId,
+    compareBaseRef,
+    isBranchVisible,
+    isFolder,
+    isGitHistoryExpanded,
+    isGitHistoryVisible,
     worktreePath
   ])
 
@@ -7023,6 +7068,16 @@ export function shouldRefreshBranchCompareForStatusHead(
     previous.baseRef === current.baseRef &&
     previous.statusHead !== current.statusHead
   )
+}
+
+// Why: history is fetched with the same base ref as branch compare and goes
+// stale on the same trigger, so it shares the rule. Named separately so the
+// history call site reads for what it does.
+export function shouldRefreshGitHistoryForStatusHead(
+  previous: BranchCompareStatusHeadSnapshot | null,
+  current: BranchCompareStatusHeadSnapshot
+): boolean {
+  return shouldRefreshBranchCompareForStatusHead(previous, current)
 }
 
 export function shouldRefreshBranchCompareForRemoteStatus(
